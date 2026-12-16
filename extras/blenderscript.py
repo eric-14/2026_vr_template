@@ -228,3 +228,128 @@ bpy.ops.object.modifier_apply(modifier="HollowChamber")
 bpy.data.objects.remove(chamber_inner, do_unlink=True)
 apply_half_transparency(chamber, mats_solid["Red"], mats_glass["Red"], add_solidify=False)
 
+# ─── 6. SILICON WAFER & PARTICLE ANIMATION ───
+scene = bpy.context.scene
+scene.frame_start = 1
+scene.frame_end = 240
+
+# Create Silicon Wafer inside the Red Process Chamber
+bpy.ops.mesh.primitive_cylinder_add(radius=0.85, depth=0.05, location=(11.3, 0, 6))
+wafer = bpy.context.active_object
+wafer.name = "SiliconWafer"
+wafer.rotation_euler = (0, math.radians(90), 0)
+wafer.data.materials.append(mat_wafer)
+
+# Helper to evaluate path along the 90-degree Blue Arc
+def get_arc_point(t):
+    rad = t * (math.pi / 2)
+    x = 3.75 - 3.75 * math.cos(rad)
+    z = 2.25 + 3.75 * math.sin(rad)
+    return x, z
+
+# Helper to keyframe particle movement & scale
+def animate_particle(obj, keyframes):
+    for frame, loc, scale in keyframes:
+        obj.location = loc
+        obj.scale = (scale, scale, scale)
+        obj.keyframe_insert(data_path="location", frame=frame)
+        obj.keyframe_insert(data_path="scale", frame=frame)
+        
+    # Make movement smooth/linear
+    if obj.animation_data and obj.animation_data.action:
+        for fcurve in obj.animation_data.action.fcurves:
+            for kp in fcurve.keyframe_points:
+                kp.interpolation = 'LINEAR'
+
+random.seed(42)
+
+# 1. Animate Neutral Boron Gas entering from inlet (Frames 1–180)
+for i in range(18):
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.055, segments=12, ring_count=8)
+    gas = bpy.context.active_object
+    gas.name = f"BoronGas_{i}"
+    gas.data.materials.append(mat_boron_gas)
+    
+    start = 1 + i * 8
+    ry = random.uniform(-0.18, 0.18)
+    rz = random.uniform(-0.15, 0.15)
+    
+    keys = [
+        (start - 1, (-2.1, ry, -0.65), 0.0),
+        (start,     (-2.1, ry, -0.65), 1.0),
+        (start + 25, (-0.3, ry, -0.55 + rz), 1.0),
+        (start + 45, (random.uniform(-0.25, 0.25), ry, -0.1 + rz), 1.0),
+        (start + 50, (0, ry, 0.0), 0.0), # Shrinks as it gets ionized
+    ]
+    animate_particle(gas, keys)
+
+# 2. Animate Electrons firing from Filament (Frames 10–190)
+for i in range(20):
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.035, segments=10, ring_count=6)
+    elec = bpy.context.active_object
+    elec.name = f"Electron_{i}"
+    elec.data.materials.append(mat_electron)
+    
+    start = 10 + i * 7
+    angle = random.uniform(0, 2 * math.pi)
+    
+    keys = [
+        (start - 1, (0.18 * math.cos(angle), 0.18 * math.sin(angle), -0.35), 0.0),
+        (start,     (0.18 * math.cos(angle), 0.18 * math.sin(angle), -0.35), 1.0),
+        (start + 12, (random.uniform(-0.35, 0.35), random.uniform(-0.3, 0.3), random.uniform(-0.1, 0.4)), 1.0),
+        (start + 15, (0, 0, 0.2), 0.0),
+    ]
+    animate_particle(elec, keys)
+
+# 3. Animate Positive Boron Ions (B+) through Arc, Accelerator & Scanner to Wafer
+for i in range(24):
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.06, segments=12, ring_count=8)
+    ion = bpy.context.active_object
+    ion.name = f"BoronIon_{i}"
+    ion.data.materials.append(mat_ion)
+    
+    start = 35 + i * 7
+    ry = random.uniform(-0.12, 0.12)
+    scan_y = random.uniform(-0.65, 0.65)
+    scan_z = 6.0 + random.uniform(-0.65, 0.65)
+    
+    keys = [
+        (start - 1, (0, ry, 0.2), 0.0),
+        (start,     (0, ry, 0.2), 1.0),
+        (start + 20, (0, ry, 2.25), 1.0), # Exit green tube
+    ]
+    
+    # Curve steps through the Blue Magnetic Selector
+    for step in range(1, 6):
+        t = step / 5.0
+        ax, az = get_arc_point(t)
+        keys.append((start + 20 + step * 5, (ax, ry, az), 1.0))
+        
+    # Fast acceleration through Orange E-Field & deflection at Purple Scanner
+    keys.extend([
+        (start + 55, (8.0, ry * 0.5, 6.0), 1.0),         # Accelerated beam
+        (start + 62, (9.5, ry * 0.3, 6.0), 1.0),         # Hit scanner
+        (start + 72, (11.28, scan_y, scan_z), 1.0),      # Implant into wafer
+        (start + 75, (11.28, scan_y, scan_z), 0.0),      # Absorbed
+    ])
+    animate_particle(ion, keys)
+
+# Reset timeline to Frame 1
+scene.frame_set(1)
+# Reset timeline to Frame 1
+scene.frame_set(1)
+
+# Convert all 3D text labels to meshes without needing 3D Viewport context
+depsgraph = bpy.context.evaluated_depsgraph_get()
+font_objs = [obj for obj in bpy.context.scene.objects if obj.type == 'FONT']
+
+for obj in font_objs:
+    eval_obj = obj.evaluated_get(depsgraph)
+    mesh = bpy.data.meshes.new_from_object(eval_obj)
+    mesh.name = f"{obj.name}_Mesh"
+    
+    new_obj = bpy.data.objects.new(obj.name, mesh)
+    new_obj.matrix_world = obj.matrix_world.copy()
+    bpy.context.collection.objects.link(new_obj)
+    
+    bpy.data.objects.remove(obj, do_unlink=True)
